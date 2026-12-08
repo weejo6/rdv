@@ -160,7 +160,8 @@ export function useObjectUrl(blob?: Blob) {
 }
 
 export function MediaView({ m, className }: { m: MediaItem; className?: string }) {
-  const url = useObjectUrl(m.blob);
+  const local = useObjectUrl(m.url ? undefined : m.blob);
+  const url = m.url ?? local;
   if (!url) return <div className={className} />;
   return m.kind === 'video' ? (
     <video src={url} className={className} controls playsInline preload="metadata" />

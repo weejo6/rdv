@@ -1,4 +1,5 @@
-import { useEffect } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { itemsInView } from '../lib/selectors';
 import {
   CircleCheck,
   CircleX,
@@ -53,6 +54,8 @@ export function MapControls() {
 export function Legend() {
   const togglePanel = useStore((s) => s.togglePanel);
   const panel = useStore((s) => s.panel);
+  const mode = useStore((s) => s.mode);
+  const setMode = useStore((s) => s.setMode);
   const speed = useStore((s) => s.clock.speed);
   const resetClock = useStore((s) => s.resetClock);
   const now = useNow((s) => s.now);
@@ -73,13 +76,57 @@ export function Legend() {
             {KINDS[k].label}
           </span>
         ))}
-        <button
-          type="button"
-          className={`legend__demo${panel === 'demo' ? ' is-on' : ''}`}
-          onClick={() => togglePanel('demo')}
-          title="Mode démo : avancer le temps, simuler des habitants"
-        >
-          <Clapperboard size={14} /> <span className="legend__demo-label">Démo</span>
+        <span className="mode-switch" role="group" aria-label="Mode">
+          <button type="button" className={`is-live${mode === 'live' ? ' is-on' : ''}`} onClick={() => setMode('live')} title="Les vrais RDV, partagés avec tout le monde">
+            Réel
+          </button>
+          <button type="button" className={mode === 'demo' ? 'is-on' : ''} onClick={() => setMode('demo')} title="RDV et habitants simulés, pour présenter l'app">
+            Démo
+          </button>
+        </span>
+        {mode === 'demo' && (
+          <button
+            type="button"
+            className={`legend__demo${panel === 'demo' ? ' is-on' : ''}`}
+            onClick={() => togglePanel('demo')}
+            title="Panneau démo : avancer le temps, simuler des habitants"
+            aria-label="Panneau démo"
+          >
+            <Clapperboard size={14} />
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Mode réel : aide quand aucun vrai RDV n'est visible. */
+export function LiveHint() {
+  const mode = useStore((s) => s.mode);
+  const loading = useStore((s) => s.liveLoading);
+  const events = useStore((s) => s.events);
+  const filters = useStore((s) => s.filters);
+  const view = useStore((s) => s.view);
+  const drawer = useStore((s) => !!s.panel || !!s.selectedId);
+  const openCreate = useStore((s) => s.openCreate);
+  const setMode = useStore((s) => s.setMode);
+  const now = useNow((s) => s.now);
+  const [hidden, setHidden] = useState(false);
+  const count = useMemo(() => itemsInView(events, filters, view, now).length, [events, filters, view, now]);
+  if (mode !== 'live' || loading || count > 0 || drawer || hidden) return null;
+  return (
+    <div className="live-hint">
+      <b>Pas encore de RDV ici</b>
+      Lance le premier : les gens du coin le verront en direct. Tu peux aussi explorer la démo.
+      <div className="row">
+        <button type="button" className="btn btn--sm btn--primary" onClick={() => openCreate()}>
+          <Plus size={16} /> Créer un RDV
+        </button>
+        <button type="button" className="btn btn--sm btn--ghost" onClick={() => setMode('demo')}>
+          Voir la démo
+        </button>
+        <button type="button" className="btn btn--sm btn--ghost" onClick={() => setHidden(true)} aria-label="Masquer">
+          <X size={16} />
         </button>
       </div>
     </div>

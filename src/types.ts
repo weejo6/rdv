@@ -23,7 +23,10 @@ export interface MediaItem {
   id: string;
   kind: 'image' | 'video';
   name: string;
-  blob: Blob;
+  /** Fichier local (démo, ou avant envoi). */
+  blob?: Blob;
+  /** Adresse en ligne (mode réel). */
+  url?: string;
 }
 
 /** Récurrence hebdomadaire : jours (0 = dimanche … 6 = samedi) + heure "HH:MM". */

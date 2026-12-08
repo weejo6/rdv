@@ -28,6 +28,13 @@ const BY_ID = new Map(PEOPLE.map((p) => [p.id, p]));
 
 export const getPerson = (id: string) => BY_ID.get(id);
 
+/** Enregistre une vraie personne (mode réel) pour afficher son prénom et son avatar. */
+export function registerPerson(id: string, name: string) {
+  let h = 0;
+  for (const c of id) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  BY_ID.set(id, { id, firstName: name || 'Quelqu’un', initial: '', color: COLORS[h % COLORS.length] });
+}
+
 /** Prénom affichable ; « toi » pour l'utilisateur. */
 export function firstNameOf(id: string, meName = 'Toi') {
   if (id === 'me') return meName;
@@ -37,7 +44,8 @@ export function firstNameOf(id: string, meName = 'Toi') {
 export function fullNameOf(id: string, meName = 'Toi') {
   if (id === 'me') return meName;
   const p = BY_ID.get(id);
-  return p ? `${p.firstName} ${p.initial}.` : 'Quelqu’un';
+  if (!p) return 'Quelqu’un';
+  return p.initial ? `${p.firstName} ${p.initial}.` : p.firstName;
 }
 
 /** Petits messages envoyés par les organisateurs fictifs quand on rejoint leur RDV. */

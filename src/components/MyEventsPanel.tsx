@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Plus, X } from 'lucide-react';
+import { LogIn, LogOut, Plus, X } from 'lucide-react';
 import type { RdvEvent } from '../types';
 import { useStore } from '../store/store';
 import { useNow } from '../store/now';
@@ -15,6 +15,10 @@ export function MyEventsPanel() {
   const select = useStore((s) => s.select);
   const openCreate = useStore((s) => s.openCreate);
   const closeDrawer = useStore((s) => s.closeDrawer);
+  const mode = useStore((s) => s.mode);
+  const auth = useStore((s) => s.auth);
+  const openLogin = useStore((s) => s.openLogin);
+  const signOut = useStore((s) => s.signOut);
   const now = useNow((s) => s.now);
   const [tab, setTab] = useState<Tab>('mine');
 
@@ -29,6 +33,28 @@ export function MyEventsPanel() {
   }, [events, now]);
 
   const list = tab === 'mine' ? mine : tab === 'joined' ? joined : history;
+
+  if (mode === 'live' && !auth) {
+    return (
+      <>
+        <header className="profile">
+          <Avatar id="me" size={52} />
+          <div className="profile__text">
+            <b className="profile__name">Pas encore connecté</b>
+            <span>Mode réel · les vrais RDV de la communauté</span>
+          </div>
+          <button type="button" className="icon-btn" onClick={closeDrawer} aria-label="Fermer">
+            <X size={20} />
+          </button>
+        </header>
+        <EmptyState emoji="👋" title="Connecte-toi pour organiser et rejoindre des RDV">
+          <button type="button" className="btn btn--brand" onClick={openLogin}>
+            <LogIn size={18} /> Se connecter
+          </button>
+        </EmptyState>
+      </>
+    );
+  }
 
   return (
     <>
@@ -45,8 +71,14 @@ export function MyEventsPanel() {
           />
           <span>
             {mine.length} organisé{mine.length > 1 ? 's' : ''} · {joined.length} inscription{joined.length > 1 ? 's' : ''}
+            {mode === 'demo' ? ' · démo' : auth?.email ? ` · ${auth.email}` : ''}
           </span>
         </div>
+        {mode === 'live' && auth && (
+          <button type="button" className="icon-btn" onClick={() => void signOut()} aria-label="Se déconnecter" title="Se déconnecter">
+            <LogOut size={19} />
+          </button>
+        )}
         <button type="button" className="icon-btn" onClick={closeDrawer} aria-label="Fermer">
           <X size={20} />
         </button>

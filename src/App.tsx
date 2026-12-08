@@ -2,7 +2,8 @@ import { useStore } from './store/store';
 import { useSimulation } from './sim/useSimulation';
 import { MapView } from './components/MapView';
 import { TopBar } from './components/TopBar';
-import { Legend, MapControls, Toasts } from './components/MapOverlays';
+import { Legend, LiveHint, MapControls, Toasts } from './components/MapOverlays';
+import { LoginModal } from './components/LoginModal';
 import { Drawer } from './components/Drawer';
 import { CreateEventModal } from './components/CreateEventModal';
 import { IntroModal } from './components/IntroModal';
@@ -13,6 +14,7 @@ export default function App() {
   const drawerOpen = useStore((s) => !!s.panel || !!s.selectedId);
   const createOpen = useStore((s) => s.createOpen);
   const introSeen = useStore((s) => s.introSeen);
+  const loginOpen = useStore((s) => s.loginOpen);
   useSimulation();
 
   if (!hydrated) {
@@ -31,11 +33,13 @@ export default function App() {
         <TopBar />
         <MapControls />
         <Legend />
+        <LiveHint />
         <Toasts />
       </main>
       <Drawer />
       {createOpen && <CreateEventModal />}
       {!introSeen && <IntroModal />}
+      {loginOpen && introSeen && <LoginModal />}
     </div>
   );
 }

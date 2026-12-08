@@ -22,7 +22,7 @@ export function useSimulation() {
     const loop = (fn: () => void, min: number, max: number, first = rand(min, max)) => {
       const run = () => {
         if (!alive) return;
-        if (st().simEnabled) fn();
+        if (st().simEnabled && st().mode === 'demo') fn();
         schedule(rand(min, max));
       };
       const schedule = (delay: number) => {

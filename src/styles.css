@@ -707,9 +707,11 @@ select {
 .legend__demo {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 5px;
   height: 30px;
-  padding: 0 12px;
+  width: 30px;
+  padding: 0;
   border-radius: 999px;
   background: var(--ink);
   color: #fff;
@@ -2562,6 +2564,116 @@ textarea.input {
   background: var(--soft);
 }
 
+/* ———————————— Connexion ———————————— */
+
+.login {
+  position: relative;
+  width: min(420px, 100%);
+  padding: 26px 24px 24px;
+  overflow-y: auto;
+}
+.login__close {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+}
+.login__hero {
+  text-align: center;
+}
+.login__hero h2 {
+  margin: 8px 0 4px;
+  font-size: 21px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+.login__hero p {
+  margin: 0;
+  font-size: 14px;
+  color: var(--muted);
+}
+.login__tabs {
+  justify-content: center;
+  margin: 18px 0 4px;
+  border-bottom: 0;
+}
+.login__form {
+  display: flex;
+  flex-direction: column;
+}
+.login__form .btn {
+  margin-top: 16px;
+}
+.login__sent {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 24px 8px 8px;
+  text-align: center;
+  color: var(--muted);
+}
+.login__sent span {
+  font-size: 40px;
+}
+.login__sent b {
+  color: var(--ink);
+  font-size: 16px;
+}
+.login__sent p {
+  margin: 0;
+  font-size: 14px;
+}
+
+/* ———————————— Mode réel / démo ———————————— */
+
+.mode-switch {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--bg);
+}
+.mode-switch button {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--muted);
+}
+.mode-switch button.is-on {
+  background: var(--ink);
+  color: #fff;
+}
+.mode-switch button.is-on.is-live {
+  background: var(--live);
+}
+.live-hint {
+  position: absolute;
+  left: 50%;
+  bottom: 96px;
+  transform: translateX(-50%);
+  z-index: 450;
+  width: min(380px, calc(100% - 24px));
+  padding: 14px 16px;
+  border-radius: 16px;
+  background: var(--card);
+  box-shadow: var(--shadow);
+  text-align: center;
+  font-size: 13.5px;
+  color: var(--ink-2);
+  animation: pop 0.3s ease-out;
+}
+.live-hint b {
+  display: block;
+  margin-bottom: 2px;
+  color: var(--ink);
+  font-size: 14.5px;
+}
+.live-hint .row {
+  justify-content: center;
+  margin-top: 10px;
+}
+
 /* ———————————— Écran d'accueil ———————————— */
 
 .intro {
@@ -2691,6 +2803,17 @@ textarea.input {
   }
   .legend__demo-label {
     display: none;
+  }
+  /* Sur téléphone : seulement les pastilles de couleur, pour laisser la place au sélecteur de mode. */
+  .legend__item {
+    font-size: 0;
+    gap: 0;
+  }
+  .legend__card {
+    gap: 7px;
+  }
+  .live-hint {
+    bottom: calc(100px + env(safe-area-inset-bottom));
   }
 
   .drawer {

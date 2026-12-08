@@ -16,7 +16,7 @@ import type {
 } from '../types';
 import { CATEGORIES } from '../lib/categories';
 import { distanceKm, fmtDistance } from '../lib/geo';
-import { PEOPLE, WELCOME_MESSAGES, firstNameOf } from '../lib/people';
+import { PEOPLE, WELCOME_MESSAGES, firstNameOf, getPerson } from '../lib/people';
 import { chance, pick, rand, uid } from '../lib/random';
 import {
   makeLiveEvent,
@@ -39,6 +39,9 @@ import { plural, quoted } from '../lib/text';
 import { DAY, HOUR, MIN, fmtDay, fmtTime, simNow, type Clock } from '../lib/time';
 import { useNow } from './now';
 import { createIdbStorage } from './persist';
+import type { RealtimeChannel, Session } from '@supabase/supabase-js';
+import { supabase } from '../live/supabase';
+import * as api from '../live/api';
 
 export type Panel = 'list' | 'notifs' | 'mine' | 'demo' | null;
 export type ToastTone = 'success' | 'info' | 'warn' | 'danger' | 'live' | 'brand';
@@ -93,9 +96,27 @@ interface PersistedState {
   notifs: Notif[];
   simEnabled: boolean;
   filters: Filters;
+  /** 'live' : vrais RDV partagés (Supabase) · 'demo' : RDV et habitants simulés. */
+  mode: 'live' | 'demo';
+  /** Mode réel : dernière lecture de chaque discussion. */
+  liveChatRead: Record<string, number>;
+}
+
+/** Compte connecté (mode réel). */
+export interface AuthUser {
+  id: string;
+  name: string;
+  anonymous: boolean;
+  email?: string;
 }
 
 interface UiState {
+  auth: AuthUser | null;
+  loginOpen: boolean;
+  liveLoading: boolean;
+  /** Données de la démo mises de côté pendant le mode réel. */
+  demoEvents: Record<string, RdvEvent>;
+  demoNotifs: Notif[];
   hydrated: boolean;
   clock: Clock;
   toasts: Toast[];
@@ -128,6 +149,10 @@ export interface SeedArea {
 
 interface Actions {
   afterHydrate: () => void;
+  setMode: (mode: 'live' | 'demo') => void;
+  openLogin: () => void;
+  closeLogin: () => void;
+  signOut: () => Promise<void>;
   nowSim: () => number;
   tick: () => void;
 
@@ -243,6 +268,180 @@ export const useStore = create<StoreState>()(
         set((s) => ({ toasts: [...s.toasts, { ...t, id }].slice(-4) }));
       };
 
+      // ——————————————————— Mode réel (Supabase) ———————————————————
+
+      const live = () => get().mode === 'live';
+      const myId = () => get().auth?.id ?? null;
+      const liveFail = (err: unknown) => toast({ tone: 'danger', title: 'Oups, ça n’a pas marché', body: api.errorText(err) });
+
+      /** Mode réel sans compte : on propose de se connecter. Renvoie true si l'action doit s'arrêter. */
+      const needAuth = () => {
+        if (get().auth) return false;
+        set({ loginOpen: true });
+        return true;
+      };
+
+      /** Remplace (ou retire) un RDV réel, en gardant sa discussion déjà chargée. */
+      const putLive = (e: RdvEvent | null, id: string) => {
+        if (!live()) return;
+        set((s) => {
+          const events = { ...s.events };
+          if (e) events[e.id] = { ...e, chat: s.events[e.id]?.chat, chatReadAt: s.liveChatRead[e.id] };
+          else delete events[id];
+          return { events };
+        });
+      };
+
+      const refreshLive = async (id: string) => {
+        try {
+          putLive(await api.fetchEvent(id, myId()), id);
+        } catch {
+          /* réseau : la prochaine mise à jour rattrapera */
+        }
+      };
+
+      const loadLive = async () => {
+        set({ liveLoading: true });
+        try {
+          const list = await api.fetchEvents(myId());
+          if (!live()) return;
+          const s = get();
+          set({
+            events: Object.fromEntries(
+              list.map((e) => [e.id, { ...e, chat: s.events[e.id]?.chat, chatReadAt: s.liveChatRead[e.id] }]),
+            ),
+          });
+        } catch (err) {
+          liveFail(err);
+        } finally {
+          set({ liveLoading: false });
+        }
+        if (!live()) return;
+        if (get().auth) {
+          try {
+            set({ notifs: await api.fetchNotifications() });
+          } catch {
+            /* sans notifications */
+          }
+        } else set({ notifs: [] });
+      };
+
+      let channel: RealtimeChannel | null = null;
+
+      const onLiveMessage = async (row: api.MessageRow) => {
+        const e = get().events[row.event_id];
+        if (!e?.chat || e.chat.some((m) => m.id === row.id)) return;
+        if (row.user_id !== myId() && !getPerson(row.user_id)) await api.fetchProfile(row.user_id);
+        const cur = get().events[row.event_id];
+        if (!cur?.chat || cur.chat.some((m) => m.id === row.id)) return;
+        const s = get();
+        const reading = s.chatOpen && s.selectedId === cur.id;
+        patchEvent({ ...cur, chat: [...cur.chat, api.mapMessage(row, myId())] });
+        if (reading) get().markChatRead(cur.id);
+      };
+
+      const onLiveNotif = (row: api.NotificationRow) => {
+        const n = api.mapNotification(row);
+        set((s) => ({ notifs: [n, ...s.notifs.filter((x) => x.id !== n.id)].slice(0, MAX_NOTIFS) }));
+        const s = get();
+        // Message dans la discussion qu'on est en train de lire : pas besoin d'alerte.
+        if (n.kind === 'message' && s.chatOpen && s.selectedId === n.eventId) return;
+        toast({
+          tone: n.kind === 'cancel' ? 'danger' : n.kind === 'confirm' ? 'brand' : n.kind === 'full' ? 'success' : 'info',
+          title: n.kind === 'message' ? `💬 ${n.title}` : n.title,
+          body: n.body,
+          eventId: n.eventId,
+          chat: n.kind === 'message',
+        });
+      };
+
+      /** Écoute en temps réel : RDV, inscriptions, séances, médias, messages et notifications. */
+      const subscribeLive = () => {
+        if (channel) void supabase.removeChannel(channel);
+        const uid = myId();
+        type Change = { new: Record<string, unknown> | null; old: Record<string, unknown> | null };
+        const refreshFrom = (key: string) => (p: Change) => {
+          const id = (p.new?.[key] ?? p.old?.[key]) as string | undefined;
+          if (id) void refreshLive(id);
+        };
+        let ch = supabase
+          .channel(`rdv-${uid ?? 'visiteur'}-${Date.now()}`)
+          .on('postgres_changes', { event: '*', schema: 'public', table: 'events' }, refreshFrom('id'))
+          .on('postgres_changes', { event: '*', schema: 'public', table: 'participants' }, refreshFrom('event_id'))
+          .on('postgres_changes', { event: '*', schema: 'public', table: 'occurrences' }, refreshFrom('event_id'))
+          .on('postgres_changes', { event: '*', schema: 'public', table: 'event_media' }, refreshFrom('event_id'));
+        if (uid) {
+          ch = ch
+            .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, (p) =>
+              void onLiveMessage(p.new as api.MessageRow),
+            )
+            .on(
+              'postgres_changes',
+              { event: 'INSERT', schema: 'public', table: 'notifications', filter: `user_id=eq.${uid}` },
+              (p) => onLiveNotif(p.new as api.NotificationRow),
+            );
+        }
+        channel = ch.subscribe();
+      };
+
+      const stopLive = () => {
+        if (channel) void supabase.removeChannel(channel);
+        channel = null;
+      };
+
+      const startLive = () => {
+        subscribeLive();
+        void loadLive();
+      };
+
+      /** Session Supabase reçue (connexion, déconnexion, rechargement). */
+      const applySession = async (session: Session | null) => {
+        const prev = get().auth?.id ?? null;
+        if (!session) {
+          set({ auth: null });
+          if (live() && prev !== null) startLive();
+          return;
+        }
+        const u = session.user;
+        const meta = (u.user_metadata ?? {}) as { name?: string };
+        const name = (await api.fetchMyName(u.id)) ?? meta.name ?? u.email?.split('@')[0] ?? 'Moi';
+        set({ auth: { id: u.id, name, anonymous: !!u.is_anonymous, email: u.email ?? undefined }, me: { name } });
+        if (live() && prev !== u.id) startLive();
+      };
+
+      /** Mode réel : position réelle (ou ville demandée par le lien), sans générer de RDV. */
+      const locateLive = () => {
+        if (typeof window !== 'undefined') {
+          const url = new URL(window.location.href);
+          const forced = parseRegion(url.searchParams.get('ville'));
+          if (forced) {
+            url.searchParams.delete('ville');
+            window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+            const home = REGIONS[forced].home;
+            set({ myPos: home });
+            get().flyTo(home, 13);
+            return;
+          }
+        }
+        void requestPosition().then((p) => {
+          if (!p) return;
+          set({ myPos: { ...p, label: 'Ma position' } });
+          get().flyTo(p, 14);
+        });
+      };
+
+      let nameTimer: ReturnType<typeof setTimeout> | undefined;
+
+      /** Action en mode réel : appel à la base, puis mise à jour du RDV et confirmation. */
+      const liveAction = (id: string, run: () => Promise<void>, done: ToastInput) => {
+        void run()
+          .then(async () => {
+            await refreshLive(id);
+            toast(done);
+          })
+          .catch(liveFail);
+      };
+
       /** Ajoute un message dans la discussion d'un RDV (et prévient si elle n'est pas ouverte). */
       const postChat = (eventId: string, from: string, text: string) => {
         const e = get().events[eventId];
@@ -317,7 +516,7 @@ export const useStore = create<StoreState>()(
 
       /** Après un saut dans le temps, on regarnit chaque zone (sans notifications). */
       const replenish = () => {
-        if (get().seeding) return;
+        if (get().seeding || live()) return;
         const now = nowSim();
         const added: RdvEvent[] = [];
         for (const area of get().areas) {
@@ -350,8 +549,15 @@ export const useStore = create<StoreState>()(
         notifs: [],
         simEnabled: true,
         filters: DEFAULT_FILTERS,
+        mode: 'live',
+        liveChatRead: {},
 
         // — État d'interface —
+        auth: null,
+        loginOpen: false,
+        liveLoading: false,
+        demoEvents: {},
+        demoNotifs: [],
         hydrated: false,
         clock: { anchorReal: Date.now(), anchorSim: Date.now(), speed: 1 },
         toasts: [],
@@ -369,10 +575,73 @@ export const useStore = create<StoreState>()(
           const s = get();
           const real = Date.now();
           const stale = !s.seededAt || real - s.seededAt > 12 * HOUR || !s.areas.length;
-          set({ clock: { anchorReal: real, anchorSim: stale ? real : real + (s.simOffset || 0), speed: 1 } });
+          const clockOffset = s.mode === 'live' || stale ? 0 : s.simOffset || 0;
+          set({ clock: { anchorReal: real, anchorSim: real + clockOffset, speed: 1 } });
+          // En mode réel, les données de la démo sont mises de côté.
+          if (s.mode === 'live') set({ demoEvents: s.events, demoNotifs: s.notifs, events: {}, notifs: [] });
           useNow.setState({ now: nowSim() });
           set({ hydrated: true });
-          get().bootstrap();
+
+          // Compte Supabase : la session est restaurée (ou reçue via le lien e-mail).
+          let first = true;
+          supabase.auth.onAuthStateChange((_event, session) => {
+            // Pas d'appel Supabase directement dans ce rappel (recommandation de la bibliothèque).
+            setTimeout(() => {
+              void applySession(session).then(() => {
+                if (first && live() && !session) startLive();
+                first = false;
+              });
+            }, 0);
+          });
+
+          if (s.mode === 'live') locateLive();
+          else get().bootstrap();
+        },
+
+        setMode: (mode) => {
+          const s = get();
+          if (s.mode === mode) return;
+          if (mode === 'live') {
+            set({
+              mode,
+              demoEvents: s.events,
+              demoNotifs: s.notifs,
+              events: {},
+              notifs: [],
+              selectedId: null,
+              panel: null,
+              chatOpen: false,
+              toasts: [],
+              clock: { anchorReal: Date.now(), anchorSim: Date.now(), speed: 1 },
+            });
+            useNow.setState({ now: Date.now() });
+            startLive();
+            toast({ tone: 'success', title: 'Mode réel', body: 'Les vrais RDV, partagés avec tout le monde.' });
+          } else {
+            stopLive();
+            set({
+              mode,
+              events: s.demoEvents,
+              notifs: s.demoNotifs,
+              demoEvents: {},
+              demoNotifs: [],
+              selectedId: null,
+              panel: null,
+              chatOpen: false,
+              toasts: [],
+            });
+            if (!Object.keys(get().events).length) set({ areas: [], seededAt: 0 });
+            get().bootstrap();
+            toast({ tone: 'info', title: 'Mode démo', body: 'RDV et habitants simulés, pour présenter l’app.' });
+          }
+        },
+
+        openLogin: () => set({ loginOpen: true }),
+        closeLogin: () => set({ loginOpen: false }),
+        signOut: async () => {
+          await supabase.auth.signOut();
+          set({ auth: null, panel: null, notifs: live() ? [] : get().notifs });
+          toast({ tone: 'info', title: 'Tu es déconnecté·e' });
         },
 
         nowSim,
@@ -385,7 +654,8 @@ export const useStore = create<StoreState>()(
           const s = get();
           const now = simNow(s.clock);
           useNow.setState({ now });
-          if (!s.hydrated) return;
+          // En mode réel, c'est la base qui gère confirmations et annulations.
+          if (!s.hydrated || s.mode === 'live') return;
 
           let events = s.events;
           let changed = false;
@@ -621,17 +891,49 @@ export const useStore = create<StoreState>()(
 
         openChat: (id) => {
           set({ selectedId: id, chatOpen: true });
+          const e = get().events[id];
+          if (live() && e && get().auth && (isMine(e) || isJoined(e))) {
+            void api
+              .fetchMessages(id, myId())
+              .then((chat) => {
+                const cur = get().events[id];
+                if (cur) patchEvent({ ...cur, chat });
+                get().markChatRead(id);
+              })
+              .catch(liveFail);
+            return;
+          }
           get().markChatRead(id);
         },
         closeChat: () => set({ chatOpen: false }),
         markChatRead: (id) => {
           const e = get().events[id];
-          if (e && unreadCount(e) > 0) patchEvent({ ...e, chatReadAt: nowSim() });
+          if (!e) return;
+          if (live()) {
+            const at = Date.now();
+            set((s) => ({ liveChatRead: { ...s.liveChatRead, [id]: at } }));
+            if (unreadCount(e) > 0 || !e.chatReadAt) patchEvent({ ...e, chatReadAt: at });
+            return;
+          }
+          if (unreadCount(e) > 0) patchEvent({ ...e, chatReadAt: nowSim() });
         },
         sendMessage: (id, text) => {
           const e = get().events[id];
           const body = text.trim();
           if (!e || !body || !(isMine(e) || isJoined(e))) return;
+          if (live()) {
+            const uidNow = myId();
+            if (!uidNow) return void needAuth();
+            void api
+              .sendMessage(id, body, uidNow)
+              .then((m) => {
+                const cur = get().events[id];
+                if (cur && !cur.chat?.some((x) => x.id === m.id)) patchEvent({ ...cur, chat: [...(cur.chat ?? []), m] });
+                get().markChatRead(id);
+              })
+              .catch(liveFail);
+            return;
+          }
           const now = nowSim();
           patchEvent({ ...e, chat: [...(e.chat ?? []), { id: uid('c'), from: 'me', text: body, at: now }], chatReadAt: now });
           if (!get().simEnabled) return;
@@ -656,7 +958,10 @@ export const useStore = create<StoreState>()(
           const r = ambientMessage(e);
           if (r) postChat(e.id, r.from, r.text);
         },
-        openCreate: (preset) => set({ createOpen: true, createPreset: preset ?? null }),
+        openCreate: (preset) => {
+          if (live() && needAuth()) return;
+          set({ createOpen: true, createPreset: preset ?? null });
+        },
         closeCreate: () => set({ createOpen: false, createPreset: null }),
         flyTo: (p, zoom, offset) =>
           set((s) => ({ flyTarget: { lat: p.lat, lng: p.lng, zoom, offset, key: (s.flyTarget?.key ?? 0) + 1 } })),
@@ -665,14 +970,45 @@ export const useStore = create<StoreState>()(
         setView: (view) => set({ view }),
         toast,
         dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
-        markAllRead: () =>
-          set((s) => (s.notifs.some((n) => !n.read) ? { notifs: s.notifs.map((n) => (n.read ? n : { ...n, read: true })) } : s)),
-        setMeName: (name) => set({ me: { name } }),
+        markAllRead: () => {
+          const hadUnread = get().notifs.some((n) => !n.read);
+          set((s) => (hadUnread ? { notifs: s.notifs.map((n) => (n.read ? n : { ...n, read: true })) } : s));
+          const uidNow = myId();
+          if (hadUnread && live() && uidNow) void api.markNotificationsRead(uidNow);
+        },
+        setMeName: (name) => {
+          set({ me: { name } });
+          const a = get().auth;
+          if (!live() || !a || !name.trim()) return;
+          // Enregistré dans le profil après une courte pause dans la frappe.
+          clearTimeout(nameTimer);
+          nameTimer = setTimeout(() => {
+            void api
+              .updateProfileName(a.id, name.trim().slice(0, 40))
+              .then(() => set((s) => ({ auth: s.auth ? { ...s.auth, name: name.trim() } : s.auth })))
+              .catch(liveFail);
+          }, 800);
+        },
         dismissIntro: () => set({ introSeen: true }),
 
         // ——————————————————— Événements ———————————————————
 
         createEvent: (d) => {
+          if (live()) {
+            const uidNow = myId();
+            if (!uidNow) return void needAuth();
+            toast({ tone: 'info', title: 'Publication en cours…' });
+            void api
+              .createEvent(d, uidNow)
+              .then(async (id) => {
+                await refreshLive(id);
+                set({ createOpen: false, createPreset: null, panel: null, selectedId: id, chatOpen: false });
+                get().flyTo(d.place, 16, true);
+                toast({ tone: 'success', title: 'RDV publié ! 🎉', body: 'Il est visible par tout le monde sur la carte.', eventId: id });
+              })
+              .catch(liveFail);
+            return;
+          }
           const now = nowSim();
           const e: RdvEvent = {
             id: uid('e'),
@@ -733,6 +1069,16 @@ export const useStore = create<StoreState>()(
           const e = get().events[id];
           const now = nowSim();
           if (!e || isMine(e) || isJoined(e) || isFull(e) || !isActive(e, now)) return;
+          if (live()) {
+            if (needAuth()) return;
+            liveAction(id, () => api.joinEvent(id), {
+              tone: 'success',
+              title: `Tu participes à ${quoted(e.title)}`,
+              body: 'L’organisateur est prévenu. La discussion est ouverte !',
+              eventId: id,
+            });
+            return;
+          }
           const becameFull = remainingSpots(e) === 1;
           patchEvent({ ...e, participants: [...e.participants, 'me'], fullAt: becameFull ? Date.now() : e.fullAt });
 
@@ -765,6 +1111,14 @@ export const useStore = create<StoreState>()(
         leave: (id) => {
           const e = get().events[id];
           if (!e || !isJoined(e)) return;
+          if (live()) {
+            liveAction(id, () => api.leaveEvent(id), {
+              tone: 'warn',
+              title: `Désinscription de ${quoted(e.title)}`,
+              body: 'L’organisateur et les participants ont été prévenus.',
+            });
+            return;
+          }
           const wasFull = isFull(e);
           patchEvent({ ...e, participants: e.participants.filter((p) => p !== 'me'), fullAt: undefined });
           const others = e.participants.filter((p) => p !== 'me').length;
@@ -781,6 +1135,15 @@ export const useStore = create<StoreState>()(
           const e = get().events[id];
           const now = nowSim();
           if (!e || !isMine(e) || e.cancelled) return;
+          if (live()) {
+            liveAction(id, () => api.cancelEvent(id, scope), {
+              tone: 'danger',
+              title: e.kind === 'regular' && scope === 'occurrence' ? 'Séance annulée' : `${quoted(e.title)} est annulé`,
+              body: 'Les participants ont été prévenus.',
+              eventId: id,
+            });
+            return;
+          }
           const t = timing(e, now);
           const key = String(t.start);
           const n = e.participants.length;
@@ -805,6 +1168,16 @@ export const useStore = create<StoreState>()(
           if (!e || e.cancelled) return;
           const occ: OccurrenceState = { ...(e.occ[occKey] ?? {}) };
           if (occ[stage] !== 'pending') return;
+          if (live()) {
+            liveAction(
+              id,
+              () => api.respondConfirmation(id, occKey, stage, yes),
+              yes
+                ? { tone: 'success', title: 'RDV confirmé ✅', body: `${quoted(e.title)} est maintenu.`, eventId: id }
+                : { tone: 'danger', title: `${quoted(e.title)} annulé`, body: 'Les participants ont été prévenus.', eventId: id },
+            );
+            return;
+          }
           if (String(timing(e, now).start) !== occKey) {
             occ[stage] = 'expired';
             patchEvent({ ...e, occ: { ...e.occ, [occKey]: occ } });
@@ -1113,6 +1486,8 @@ export const useStore = create<StoreState>()(
 
         exploreAt: async (p, zoom = 13) => {
           get().flyTo(p, zoom);
+          // Mode réel : on montre les vrais RDV du lieu, sans en inventer.
+          if (live()) return;
           const now = nowSim();
           const busy = Object.values(get().events).some((e) => isActive(e, now) && distanceKm(e.place, p) < 8);
           if (busy || regionInCity(p)) return;
@@ -1171,17 +1546,20 @@ export const useStore = create<StoreState>()(
       storage: createIdbStorage<PersistedState>(),
       partialize: (s): PersistedState => ({
         seededAt: s.seededAt,
-        simOffset: simNow(s.clock) - Date.now(),
+        simOffset: s.mode === 'live' ? 0 : simNow(s.clock) - Date.now(),
         me: s.me,
         myPos: s.myPos,
         posMode: s.posMode,
         demoRegion: s.demoRegion,
         areas: s.areas,
         introSeen: s.introSeen,
-        events: s.events,
-        notifs: s.notifs,
+        // On ne sauvegarde que la démo : en mode réel, les données vivent dans Supabase.
+        events: s.mode === 'live' ? s.demoEvents : s.events,
+        notifs: s.mode === 'live' ? s.demoNotifs : s.notifs,
         simEnabled: s.simEnabled,
         filters: s.filters,
+        mode: s.mode,
+        liveChatRead: s.liveChatRead,
       }),
       // Ancienne version : on garde le prénom et l'accueil, et on repart d'une démo neuve
       // (géolocalisée par défaut).
