@@ -380,6 +380,18 @@ create policy "écrire dans la discussion" on public.messages for insert to auth
 create policy "mes notifications" on public.notifications for select to authenticated using (user_id = auth.uid());
 create policy "marquer comme lu" on public.notifications for update to authenticated using (user_id = auth.uid());
 
+-- Accès de l'app aux tables (les règles RLS ci-dessus filtrent ensuite ligne par ligne).
+grant usage on schema public to anon, authenticated;
+grant select on public.profiles, public.events, public.occurrences, public.participants, public.event_media
+  to anon, authenticated;
+grant update on public.profiles, public.notifications to authenticated;
+grant insert, update on public.events to authenticated;
+grant insert on public.event_media to authenticated;
+grant select, insert on public.messages to authenticated;
+grant select on public.notifications to authenticated;
+grant execute on function public.join_event, public.leave_event, public.cancel_event,
+  public.respond_confirmation, public.is_member, public.taken, public.next_start to authenticated;
+
 -- Les fonctions internes ne sont pas appelables depuis l'app.
 revoke execute on function public.notify, public.cancel_internal, public.process_confirmations
   from public, anon, authenticated;
