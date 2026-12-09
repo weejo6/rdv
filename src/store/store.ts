@@ -100,6 +100,8 @@ interface PersistedState {
   mode: 'live' | 'demo';
   /** Mode réel : dernière lecture de chaque discussion. */
   liveChatRead: Record<string, number>;
+  /** Démo : RDV complets pour lesquels on veut être alerté d'une place libre. */
+  alerts: Record<string, boolean>;
 }
 
 /** Compte connecté (mode réel). */
@@ -134,6 +136,8 @@ interface UiState {
   chatOpen: boolean;
   /** RDV en cours de modification (formulaire ouvert). */
   editId: string | null;
+  /** Mode réel : alertes « place libre » (stockées dans Supabase). */
+  liveAlerts: Record<string, boolean>;
 }
 
 /** Zone peuplée de RDV simulés. */
@@ -177,6 +181,8 @@ interface Actions {
   // Événements
   createEvent: (d: CreateDraft) => void;
   openEdit: (id: string) => void;
+  /** Active / désactive « M'alerter si une place se libère ». */
+  toggleAlert: (id: string) => void;
   updateEvent: (id: string, d: CreateDraft) => void;
   join: (id: string) => void;
   leave: (id: string) => void;
@@ -327,7 +333,8 @@ export const useStore = create<StoreState>()(
           } catch {
             /* sans notifications */
           }
-        } else set({ notifs: [] });
+          set({ liveAlerts: await api.fetchAlerts() });
+        } else set({ notifs: [], liveAlerts: {} });
       };
 
       let channel: RealtimeChannel | null = null;
@@ -348,11 +355,17 @@ export const useStore = create<StoreState>()(
       const onLiveNotif = (row: api.NotificationRow) => {
         const n = api.mapNotification(row);
         set((s) => ({ notifs: [n, ...s.notifs.filter((x) => x.id !== n.id)].slice(0, MAX_NOTIFS) }));
+        // L'alerte « place libre » est consommée côté serveur.
+        if (n.kind === 'spot' && n.eventId) {
+          const evId = n.eventId;
+          set((s) => ({ liveAlerts: { ...s.liveAlerts, [evId]: false } }));
+        }
         const s = get();
         // Message dans la discussion qu'on est en train de lire : pas besoin d'alerte.
         if (n.kind === 'message' && s.chatOpen && s.selectedId === n.eventId) return;
         toast({
-          tone: n.kind === 'cancel' ? 'danger' : n.kind === 'confirm' ? 'brand' : n.kind === 'full' ? 'success' : 'info',
+          tone:
+            n.kind === 'cancel' ? 'danger' : n.kind === 'confirm' ? 'brand' : n.kind === 'full' || n.kind === 'spot' ? 'success' : 'info',
           title: n.kind === 'message' ? `💬 ${n.title}` : n.title,
           body: n.body,
           eventId: n.eventId,
@@ -563,6 +576,8 @@ export const useStore = create<StoreState>()(
         filters: DEFAULT_FILTERS,
         mode: 'live',
         liveChatRead: {},
+        alerts: {},
+        liveAlerts: {},
 
         // — État d'interface —
         auth: null,
@@ -882,6 +897,25 @@ export const useStore = create<StoreState>()(
             if (occChanged) put({ ...e, occ: { ...e.occ, [key]: occ } });
           }
 
+          // Alertes « place libre » : une place s'est libérée dans un RDV complet suivi.
+          let alerts = s.alerts;
+          for (const id of Object.keys(s.alerts)) {
+            const e = events[id];
+            if (e && isActive(e, now) && isFull(e)) continue;
+            if (alerts === s.alerts) alerts = { ...s.alerts };
+            delete alerts[id];
+            if (e && isActive(e, now)) {
+              notifs.push({
+                kind: 'spot',
+                title: 'Une place s’est libérée ! 🎉',
+                body: `${quoted(e.title)} : inscris-toi vite, premier arrivé, premier servi.`,
+                eventId: id,
+              });
+              toasts.unshift({ tone: 'success', title: 'Une place s’est libérée ! 🎉', body: `${quoted(e.title)} : fonce !`, eventId: id });
+            }
+          }
+          if (alerts !== s.alerts) set({ alerts });
+
           if (changed) set({ events });
           notify(notifs, now);
           toasts.slice(0, 3).forEach(toast);
@@ -980,6 +1014,41 @@ export const useStore = create<StoreState>()(
           const e = get().events[id];
           if (!e || !isMine(e) || e.cancelled) return;
           set({ createOpen: true, createPreset: null, editId: id });
+        },
+        toggleAlert: (id) => {
+          const e = get().events[id];
+          if (!e) return;
+          if (live()) {
+            const uidNow = myId();
+            if (!uidNow) return void needAuth();
+            const on = !get().liveAlerts[id];
+            set((s) => ({ liveAlerts: { ...s.liveAlerts, [id]: on } }));
+            void (on ? api.addAlert(id, uidNow) : api.removeAlert(id, uidNow))
+              .then(() =>
+                toast(
+                  on
+                    ? { tone: 'success', title: '🔔 Alerte activée', body: `Tu seras prévenu dès qu’une place se libère dans ${quoted(e.title)}.` }
+                    : { tone: 'info', title: 'Alerte désactivée' },
+                ),
+              )
+              .catch((err) => {
+                set((s) => ({ liveAlerts: { ...s.liveAlerts, [id]: !on } }));
+                liveFail(err);
+              });
+            return;
+          }
+          const on = !get().alerts[id];
+          set((s) => {
+            const alerts = { ...s.alerts };
+            if (on) alerts[id] = true;
+            else delete alerts[id];
+            return { alerts };
+          });
+          toast(
+            on
+              ? { tone: 'success', title: '🔔 Alerte activée', body: `Tu seras prévenu dès qu’une place se libère dans ${quoted(e.title)}.` }
+              : { tone: 'info', title: 'Alerte désactivée' },
+          );
         },
         flyTo: (p, zoom, offset) =>
           set((s) => ({ flyTarget: { lat: p.lat, lng: p.lng, zoom, offset, key: (s.flyTarget?.key ?? 0) + 1 } })),
@@ -1347,6 +1416,16 @@ export const useStore = create<StoreState>()(
           const s = get();
           const now = nowSim();
           const withSims = (e: RdvEvent) => e.participants.some((p) => p !== 'me');
+          // RDV complets que tu surveilles : parfois quelqu'un se désiste (l'alerte part au tick suivant).
+          const watched = Object.values(s.events).filter(
+            (e) => s.alerts[e.id] && isActive(e, now) && isFull(e) && withSims(e),
+          );
+          if (watched.length && (force || chance(0.5))) {
+            const w = pick(watched);
+            const pid = pick(w.participants.filter((p) => p !== 'me'));
+            patchEvent({ ...w, participants: w.participants.filter((p) => p !== pid), fullAt: undefined });
+            return;
+          }
           const involved = Object.values(s.events).filter(
             (e) => isActive(e, now) && (isMine(e) || isJoined(e)) && withSims(e),
           );
@@ -1625,6 +1704,7 @@ export const useStore = create<StoreState>()(
         filters: s.filters,
         mode: s.mode,
         liveChatRead: s.liveChatRead,
+        alerts: s.alerts,
       }),
       // Ancienne version : on garde le prénom et l'accueil, et on repart d'une démo neuve
       // (géolocalisée par défaut).

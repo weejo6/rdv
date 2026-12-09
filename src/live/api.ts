@@ -263,6 +263,24 @@ export async function updateProfileName(myId: string, name: string) {
   if (error) throw error;
 }
 
+// ——— Alertes « une place se libère » (migration 0003) ———
+
+export async function fetchAlerts(): Promise<Record<string, boolean>> {
+  const { data, error } = await supabase.from('waitlist').select('event_id');
+  if (error) return {};
+  return Object.fromEntries((data as { event_id: string }[]).map((r) => [r.event_id, true]));
+}
+
+export async function addAlert(eventId: string, myId: string) {
+  const { error } = await supabase.from('waitlist').upsert({ event_id: eventId, user_id: myId });
+  if (error) throw error;
+}
+
+export async function removeAlert(eventId: string, myId: string) {
+  const { error } = await supabase.from('waitlist').delete().eq('event_id', eventId).eq('user_id', myId);
+  if (error) throw error;
+}
+
 // ——— Notifications ———
 
 interface NotificationRow {

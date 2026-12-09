@@ -71,7 +71,7 @@ function EventMarker({
       // Les complets passent derrière les RDV encore ouverts.
       zIndexOffset={selected ? 1000 : full ? -200 : kind === 'live' ? 400 : 0}
       eventHandlers={handlers}
-      title={full ? `${e.title} (complet)` : e.title}
+      title={e.title}
     >
       {canHover && (
         <Tooltip direction="top" offset={[0, -44]} opacity={1} className="pin-tip">

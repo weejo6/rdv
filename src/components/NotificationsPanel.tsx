@@ -32,6 +32,7 @@ const ICONS: Record<NotifKind, { icon: LucideIcon; color: string }> = {
   info: { icon: Info, color: '#64748B' },
   ended: { icon: Flag, color: '#64748B' },
   success: { icon: CircleCheck, color: '#16A34A' },
+  spot: { icon: BellRing, color: '#16A34A' },
 };
 
 export function NotificationsPanel() {

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   Ban,
+  BellOff,
   BellRing,
   CalendarDays,
   Check,
@@ -46,6 +47,8 @@ export function EventDetails({ id }: { id: string }) {
   const cancelEvent = useStore((s) => s.cancelEvent);
   const respondConfirm = useStore((s) => s.respondConfirm);
   const openEdit = useStore((s) => s.openEdit);
+  const toggleAlert = useStore((s) => s.toggleAlert);
+  const alertOn = useStore((s) => !!(s.mode === 'live' ? s.liveAlerts[id] : s.alerts[id]));
   const [confirming, setConfirming] = useState<Confirming>(null);
 
   useEffect(() => setConfirming(null), [id]);
@@ -347,9 +350,20 @@ export function EventDetails({ id }: { id: string }) {
               </button>
             </div>
           ) : full ? (
-            <button type="button" className="btn btn--block" disabled>
-              Complet
-            </button>
+            alertOn ? (
+              <div className="row">
+                <span className="joined-chip grow">
+                  <BellRing size={18} /> Alerte activée
+                </span>
+                <button type="button" className="btn btn--ghost" onClick={() => toggleAlert(e.id)}>
+                  <BellOff size={18} /> Annuler
+                </button>
+              </div>
+            ) : (
+              <button type="button" className="btn btn--primary btn--block btn--lg" onClick={() => toggleAlert(e.id)}>
+                <BellRing size={18} /> M’alerter si une place se libère
+              </button>
+            )
           ) : (
             <button type="button" className="btn btn--primary btn--block btn--lg" onClick={() => join(e.id)}>
               {ph === 'live' ? 'Je viens maintenant !' : 'Je participe'}

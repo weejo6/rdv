@@ -111,7 +111,9 @@ export type NotifKind =
   | 'message'
   | 'info'
   | 'ended'
-  | 'success';
+  | 'success'
+  /** Une place s'est libérée dans un RDV complet suivi. */
+  | 'spot';
 
 export interface Notif {
   id: string;
