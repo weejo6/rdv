@@ -4,9 +4,19 @@
 
 👉 Démo en ligne : **https://weejo6.github.io/rdv/**
 
-L'app est une démo de présentation : tout tourne dans le navigateur, avec des habitants et des
-événements simulés **autour de ta position**, placés sur les vrais lieux de ton quartier (parcs, terrains,
-places, bars, cinémas, sommets, lacs…) trouvés dans OpenStreetMap.
+L'app a deux modes, au choix dans la légende en bas à gauche :
+
+- **Réel** (par défaut) : les vrais RDV, partagés entre tous les utilisateurs grâce à
+  [Supabase](https://supabase.com) — comptes, inscriptions, discussion et notifications en temps réel,
+  annulation automatique J-1 / H-1 côté serveur. Connexion express par prénom, ou par lien e-mail.
+- **Démo** : tout tourne dans le navigateur, avec des habitants et des événements simulés
+  **autour de ta position**, placés sur les vrais lieux de ton quartier (parcs, terrains,
+  places, bars, cinémas, sommets, lacs…) trouvés dans OpenStreetMap.
+
+Le schéma de la base est dans [`supabase/migrations/0001_init.sql`](supabase/migrations/0001_init.sql)
+(à exécuter une fois dans le SQL Editor de Supabase ; activer aussi « Allow anonymous sign-ins »).
+
+En mode démo :
 Deux villes ont en plus du contenu fait main :
 - **Grenoble** : Parc Paul Mistral, Bastille, Col de la Croix de Fer…
 - **Montréal** : tam-tams du Mont-Royal, 5 à 7 jeux de société, dek hockey au parc Jarry, belvédère Kondiaronk,

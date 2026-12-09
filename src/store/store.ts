@@ -327,6 +327,7 @@ export const useStore = create<StoreState>()(
       };
 
       let channel: RealtimeChannel | null = null;
+      let channelReady = false;
 
       const onLiveMessage = async (row: api.MessageRow) => {
         const e = get().events[row.event_id];
@@ -358,6 +359,7 @@ export const useStore = create<StoreState>()(
       /** Écoute en temps réel : RDV, inscriptions, séances, médias, messages et notifications. */
       const subscribeLive = () => {
         if (channel) void supabase.removeChannel(channel);
+        channelReady = false;
         const uid = myId();
         type Change = { new: Record<string, unknown> | null; old: Record<string, unknown> | null };
         const refreshFrom = (key: string) => (p: Change) => {
@@ -368,8 +370,9 @@ export const useStore = create<StoreState>()(
           .channel(`rdv-${uid ?? 'visiteur'}-${Date.now()}`)
           .on('postgres_changes', { event: '*', schema: 'public', table: 'events' }, refreshFrom('id'))
           .on('postgres_changes', { event: '*', schema: 'public', table: 'participants' }, refreshFrom('event_id'))
-          .on('postgres_changes', { event: '*', schema: 'public', table: 'occurrences' }, refreshFrom('event_id'))
-          .on('postgres_changes', { event: '*', schema: 'public', table: 'event_media' }, refreshFrom('event_id'));
+          .on('postgres_changes', { event: '*', schema: 'public', table: 'occurrences' }, refreshFrom('event_id'));
+        // Attention : n'écouter que des tables publiées en temps réel (voir le schéma),
+        // sinon Supabase refuse tout le canal sans prévenir.
         if (uid) {
           ch = ch
             .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, (p) =>
@@ -381,7 +384,12 @@ export const useStore = create<StoreState>()(
               (p) => onLiveNotif(p.new as api.NotificationRow),
             );
         }
-        channel = ch.subscribe();
+        channel = ch.subscribe((status, err) => {
+          if (status === 'CHANNEL_ERROR') console.warn('[RDV] Temps réel indisponible', err);
+          // Reconnexion après une coupure : on recharge pour ne rien manquer.
+          if (status === 'SUBSCRIBED' && channelReady) void loadLive();
+          if (status === 'SUBSCRIBED') channelReady = true;
+        });
       };
 
       const stopLive = () => {

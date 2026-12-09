@@ -147,7 +147,11 @@ export async function createEvent(d: CreateDraft, myId: string): Promise<string>
     const up = await supabase.storage.from(MEDIA_BUCKET).upload(path, m.blob, { contentType: m.blob.type || undefined });
     if (!up.error) rows.push({ event_id: id, path, kind: m.kind, position: i });
   }
-  if (rows.length) await supabase.from('event_media').insert(rows);
+  if (rows.length) {
+    await supabase.from('event_media').insert(rows);
+    // « Touche » le RDV pour que les autres le rechargent avec ses photos (temps réel).
+    await supabase.from('events').update({ description: d.description.trim() }).eq('id', id);
+  }
   return id;
 }
 
