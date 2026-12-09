@@ -128,6 +128,8 @@ export interface Notif {
 export interface Filters {
   kinds: EventKind[];
   categories: CategoryId[];
+  /** Cacher les RDV complets (affichés en gris sinon). */
+  hideFull?: boolean;
 }
 
 /** Zone visible de la carte : [sud, ouest, nord, est]. */

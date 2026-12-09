@@ -132,6 +132,8 @@ interface UiState {
   view: MapViewState | null;
   /** Discussion du RDV sélectionné ouverte. */
   chatOpen: boolean;
+  /** RDV en cours de modification (formulaire ouvert). */
+  editId: string | null;
 }
 
 /** Zone peuplée de RDV simulés. */
@@ -174,6 +176,8 @@ interface Actions {
 
   // Événements
   createEvent: (d: CreateDraft) => void;
+  openEdit: (id: string) => void;
+  updateEvent: (id: string, d: CreateDraft) => void;
   join: (id: string) => void;
   leave: (id: string) => void;
   cancelEvent: (id: string, scope?: 'occurrence' | 'series') => void;
@@ -578,6 +582,7 @@ export const useStore = create<StoreState>()(
         seeding: false,
         view: null,
         chatOpen: false,
+        editId: null,
 
         afterHydrate: () => {
           const s = get();
@@ -968,13 +973,18 @@ export const useStore = create<StoreState>()(
         },
         openCreate: (preset) => {
           if (live() && needAuth()) return;
-          set({ createOpen: true, createPreset: preset ?? null });
+          set({ createOpen: true, createPreset: preset ?? null, editId: null });
         },
-        closeCreate: () => set({ createOpen: false, createPreset: null }),
+        closeCreate: () => set({ createOpen: false, createPreset: null, editId: null }),
+        openEdit: (id) => {
+          const e = get().events[id];
+          if (!e || !isMine(e) || e.cancelled) return;
+          set({ createOpen: true, createPreset: null, editId: id });
+        },
         flyTo: (p, zoom, offset) =>
           set((s) => ({ flyTarget: { lat: p.lat, lng: p.lng, zoom, offset, key: (s.flyTarget?.key ?? 0) + 1 } })),
         setFilters: (f) => set((s) => ({ filters: { ...s.filters, ...f } })),
-        resetFilters: () => set({ filters: DEFAULT_FILTERS }),
+        resetFilters: () => set((s) => ({ filters: { ...DEFAULT_FILTERS, hideFull: s.filters.hideFull } })),
         setView: (view) => set({ view }),
         toast,
         dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
@@ -1062,7 +1072,7 @@ export const useStore = create<StoreState>()(
               title: `Ton RDV ${quoted(e.title)} est en ligne`,
               body:
                 e.kind === 'live'
-                  ? `Il est visible en vert jusqu'à ${fmtTime(t.end)}. Dès qu'il est complet, il disparaît de la carte.`
+                  ? `Il est visible en vert jusqu'à ${fmtTime(t.end)}. Une fois complet, il s'affichera « Complet ».`
                   : `Tu recevras une demande de confirmation 24 h puis 1 h avant (${fmtDay(t.start, now).toLowerCase()} à ${fmtTime(t.start)}). Sans réponse, il sera annulé automatiquement.`,
               eventId: e.id,
             },
@@ -1071,6 +1081,53 @@ export const useStore = create<StoreState>()(
             setTimeout(() => get().simJoin(e.id), rand(2500, 4000));
             setTimeout(() => get().simJoin(e.id), rand(7000, 10000));
           }
+        },
+
+        updateEvent: (id, d) => {
+          const e = get().events[id];
+          if (!e || !isMine(e)) return;
+          const others = e.participants.filter((p) => p !== 'me').length;
+          const done: ToastInput = {
+            tone: 'success',
+            title: 'RDV modifié ✏️',
+            body: others ? `${plural(others, 'participant prévenu', 'participants prévenus')}.` : 'Les modifications sont en ligne.',
+            eventId: id,
+          };
+          if (live()) {
+            const uidNow = myId();
+            if (!uidNow) return void needAuth();
+            void api
+              .updateEvent(id, d, uidNow, e)
+              .then(async () => {
+                await refreshLive(id);
+                set({ createOpen: false, editId: null });
+                toast(done);
+              })
+              .catch(liveFail);
+            return;
+          }
+          const now = nowSim();
+          const updated: RdvEvent = {
+            ...e,
+            kind: d.kind,
+            title: d.title.trim(),
+            // On garde l'emoji choisi (ex. 🐺) si la catégorie ne change pas.
+            emoji: d.category === e.category ? e.emoji : CATEGORIES[d.category].emoji,
+            category: d.category,
+            description: d.description.trim(),
+            capacity: d.capacity,
+            alreadyPresent: d.alreadyPresent,
+            place: { ...d.place, label: d.place.label.trim() },
+            startAt: d.kind === 'live' ? (e.kind === 'live' ? e.startAt : now) : d.kind === 'event' ? d.startAt : undefined,
+            recurrence: d.kind === 'regular' ? d.recurrence : undefined,
+            durationMin: d.durationMin,
+            media: d.media,
+            fullAt: undefined,
+          };
+          if (updated.kind === 'regular') updated.occurrenceKey = timing(updated, now).start;
+          patchEvent(updated);
+          set({ createOpen: false, editId: null });
+          toast(done);
         },
 
         join: (id) => {
@@ -1094,7 +1151,7 @@ export const useStore = create<StoreState>()(
           const when = phaseOf(e, now) === 'live' ? 'maintenant' : `${fmtDay(t.start, now).toLowerCase()} à ${fmtTime(t.start)}`;
           toast(
             becameFull
-              ? { tone: 'success', title: 'Tu as eu la dernière place ! 🎉', body: `${quoted(e.title)} est complet : il disparaît de la carte.`, eventId: id }
+              ? { tone: 'success', title: 'Tu as eu la dernière place ! 🎉', body: `${quoted(e.title)} est maintenant complet.`, eventId: id }
               : { tone: 'success', title: `Tu participes à ${quoted(e.title)}`, body: `Rendez-vous ${when} · ${e.place.label}` },
           );
           notify([
@@ -1134,7 +1191,7 @@ export const useStore = create<StoreState>()(
           toast({
             tone: 'warn',
             title: `Désinscription de ${quoted(e.title)}`,
-            body: `Notification envoyée à ${who}.${wasFull ? ' Une place se libère : le RDV réapparaît sur la carte.' : ''}`,
+            body: `Notification envoyée à ${who}.${wasFull ? ' Une place se libère.' : ''}`,
           });
           notify([{ kind: 'leave', title: `Tu t’es retiré·e de ${quoted(e.title)}`, body: `${who} ont été prévenus.`, eventId: id }]);
         },
@@ -1272,11 +1329,11 @@ export const useStore = create<StoreState>()(
                 {
                   kind: 'full',
                   title: `${label} est complet 🎉`,
-                  body: "Il n'apparaît plus sur la carte. Tous les participants ont été prévenus.",
+                  body: 'Il s’affiche « Complet » sur la carte. Tous les participants ont été prévenus.',
                   eventId: e.id,
                 },
               ]);
-              toast({ tone: 'success', title: `${label} est complet ! 🎉`, body: 'Il disparaît de la carte.', eventId: e.id });
+              toast({ tone: 'success', title: `${label} est complet ! 🎉`, body: 'Toutes les places sont prises 🙌', eventId: e.id });
             } else {
               toast({ tone: 'info', title: `${person.firstName} a rejoint ton RDV`, body: `${label} · ${plural(rem, 'place restante', 'places restantes')}`, eventId: e.id });
             }
@@ -1310,7 +1367,7 @@ export const useStore = create<StoreState>()(
           patchEvent(updated);
           const rem = remainingSpots(updated);
           const body = wasFull
-            ? 'Une place se libère : le RDV réapparaît sur la carte.'
+            ? 'Une place se libère : le RDV n’est plus complet.'
             : `${plural(rem, 'place restante', 'places restantes')}.${isMine(e) ? '' : ' L’orga et les participants ont été prévenus.'}`;
           notify([
             {

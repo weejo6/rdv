@@ -1,7 +1,7 @@
 import type { Filters, LatLng, MapViewState, RdvEvent } from '../types';
 import { displayKind, isActive, isFull } from './status';
 
-export const DEFAULT_FILTERS: Filters = { kinds: [], categories: [] };
+export const DEFAULT_FILTERS: Filters = { kinds: [], categories: [], hideFull: false };
 
 export function matchesFilters(e: RdvEvent, f: Filters, now: number): boolean {
   if (f.kinds.length && !f.kinds.includes(displayKind(e, now))) return false;
@@ -11,24 +11,23 @@ export function matchesFilters(e: RdvEvent, f: Filters, now: number): boolean {
 
 export interface MapItem {
   e: RdvEvent;
-  /** Vient de devenir complet : on joue l'animation de sortie avant de le retirer. */
-  leaving: boolean;
+  full: boolean;
+  /** Vient de devenir complet : petite animation sur l'épingle. */
+  justFilled: boolean;
 }
 
-const LEAVE_ANIMATION_MS = 1800;
+const FILLED_ANIMATION_MS = 2500;
 
-/** Événements affichés sur la carte : actifs, non complets, et correspondant aux filtres. */
+/** Événements affichés sur la carte : actifs et correspondant aux filtres (complets en gris). */
 export function mapItems(events: Record<string, RdvEvent>, f: Filters, now: number, realNow: number): MapItem[] {
   const out: MapItem[] = [];
   for (const e of Object.values(events)) {
     if (!isActive(e, now)) continue;
-    let leaving = false;
-    if (isFull(e)) {
-      if (realNow > 0 && e.fullAt && realNow - e.fullAt < LEAVE_ANIMATION_MS) leaving = true;
-      else continue;
-    }
+    const full = isFull(e);
+    if (full && f.hideFull) continue;
     if (!matchesFilters(e, f, now)) continue;
-    out.push({ e, leaving });
+    const justFilled = full && realNow > 0 && !!e.fullAt && realNow - e.fullAt < FILLED_ANIMATION_MS;
+    out.push({ e, full, justFilled });
   }
   return out;
 }

@@ -40,29 +40,42 @@ export function MapView({ drawerOpen }: { drawerOpen: boolean }) {
       <TileLayer url={TILE_URL} attribution={TILE_ATTRIBUTION} maxZoom={19} />
       <MapController drawerOpen={drawerOpen} />
       <Marker position={[myPos.lat, myPos.lng]} icon={meIcon} zIndexOffset={-500} interactive={false} keyboard={false} />
-      {items.map(({ e, leaving }) => (
-        <EventMarker key={e.id} e={e} now={now} leaving={leaving} selected={e.id === selectedId} />
+      {items.map(({ e, full, justFilled }) => (
+        <EventMarker key={e.id} e={e} now={now} full={full} justFilled={justFilled} selected={e.id === selectedId} />
       ))}
     </MapContainer>
   );
 }
 
-function EventMarker({ e, now, selected, leaving }: { e: RdvEvent; now: number; selected: boolean; leaving: boolean }) {
+function EventMarker({
+  e,
+  now,
+  selected,
+  full,
+  justFilled,
+}: {
+  e: RdvEvent;
+  now: number;
+  selected: boolean;
+  full: boolean;
+  justFilled: boolean;
+}) {
   const select = useStore((s) => s.select);
   const kind = displayKind(e, now);
-  const icon = eventIcon({ kind, emoji: e.emoji, remaining: remainingSpots(e), selected, leaving, mine: isMine(e) });
+  const icon = eventIcon({ kind, emoji: e.emoji, remaining: remainingSpots(e), selected, full, justFilled, mine: isMine(e) });
   const handlers = useMemo(() => ({ click: () => select(e.id, { fly: true }) }), [e.id, select]);
   return (
     <Marker
       position={[e.place.lat, e.place.lng]}
       icon={icon}
-      zIndexOffset={selected ? 1000 : kind === 'live' ? 400 : 0}
+      // Les complets passent derrière les RDV encore ouverts.
+      zIndexOffset={selected ? 1000 : full ? -200 : kind === 'live' ? 400 : 0}
       eventHandlers={handlers}
-      title={e.title}
+      title={full ? `${e.title} (complet)` : e.title}
     >
-      {canHover && !leaving && (
+      {canHover && (
         <Tooltip direction="top" offset={[0, -44]} opacity={1} className="pin-tip">
-          {e.title}
+          {full ? `${e.title} · complet` : e.title}
         </Tooltip>
       )}
     </Marker>

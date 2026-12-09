@@ -155,6 +155,53 @@ export async function createEvent(d: CreateDraft, myId: string): Promise<string>
   return id;
 }
 
+/** Enregistre les modifications d'un RDV (champs, photos ajoutées ou retirées). */
+export async function updateEvent(id: string, d: CreateDraft, myId: string, previous: RdvEvent): Promise<void> {
+  const { error } = await supabase
+    .from('events')
+    .update({
+      kind: d.kind,
+      title: d.title.trim(),
+      emoji: d.category === previous.category ? previous.emoji : CATEGORIES[d.category].emoji,
+      category: d.category,
+      description: d.description.trim(),
+      capacity: d.capacity,
+      already_present: d.alreadyPresent,
+      lat: d.place.lat,
+      lng: d.place.lng,
+      place_label: d.place.label.trim(),
+      start_at:
+        d.kind === 'live'
+          ? new Date(previous.kind === 'live' && previous.startAt ? previous.startAt : Date.now()).toISOString()
+          : d.kind === 'event' && d.startAt
+            ? new Date(d.startAt).toISOString()
+            : null,
+      recurrence_weekdays: d.kind === 'regular' ? d.recurrence?.weekdays : null,
+      recurrence_time: d.kind === 'regular' ? `${d.recurrence?.time}:00` : null,
+      duration_min: d.durationMin,
+    })
+    .eq('id', id);
+  if (error) throw error;
+
+  // Photos retirées (nécessite la migration 0002) puis photos ajoutées.
+  const keptIds = new Set(d.media.map((m) => m.id));
+  const removed = previous.media.filter((m) => !keptIds.has(m.id)).map((m) => m.id);
+  if (removed.length) await supabase.from('event_media').delete().in('id', removed);
+  const added = d.media.filter((m) => m.blob && !m.url);
+  const rows: { event_id: string; path: string; kind: string; position: number }[] = [];
+  for (const [i, m] of added.entries()) {
+    const safe = m.name.replace(/[^\w.-]+/g, '_').slice(-60) || 'media';
+    const path = `${myId}/${id}/${Date.now()}-${i}-${safe}`;
+    const up = await supabase.storage.from(MEDIA_BUCKET).upload(path, m.blob!, { contentType: m.blob!.type || undefined });
+    if (!up.error) rows.push({ event_id: id, path, kind: m.kind, position: previous.media.length + i });
+  }
+  if (rows.length) await supabase.from('event_media').insert(rows);
+  // Les autres rechargent le RDV avec ses photos à jour (temps réel).
+  if (rows.length || removed.length) {
+    await supabase.from('events').update({ description: d.description.trim() }).eq('id', id);
+  }
+}
+
 const rpc = async (fn: string, args: Record<string, unknown>) => {
   const { error } = await supabase.rpc(fn, args);
   if (error) throw error;

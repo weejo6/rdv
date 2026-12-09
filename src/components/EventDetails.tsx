@@ -12,6 +12,7 @@ import {
   MapPin,
   Navigation,
   PartyPopper,
+  Pencil,
   Radio,
   ShieldCheck,
   UserMinus,
@@ -44,6 +45,7 @@ export function EventDetails({ id }: { id: string }) {
   const leave = useStore((s) => s.leave);
   const cancelEvent = useStore((s) => s.cancelEvent);
   const respondConfirm = useStore((s) => s.respondConfirm);
+  const openEdit = useStore((s) => s.openEdit);
   const [confirming, setConfirming] = useState<Confirming>(null);
 
   useEffect(() => setConfirming(null), [id]);
@@ -156,7 +158,7 @@ export function EventDetails({ id }: { id: string }) {
               <PartyPopper size={18} />
               <div>
                 <b>Complet !</b>
-                <span>Il a disparu de la carte : plus personne ne peut s'inscrire.</span>
+                <span>Toutes les places sont prises. Si quelqu’un se désinscrit, une place se libère.</span>
               </div>
             </div>
           )}
@@ -316,20 +318,25 @@ export function EventDetails({ id }: { id: string }) {
               </div>
             </div>
           ) : mine ? (
-            e.kind === 'regular' ? (
-              <div className="row">
-                <button type="button" className="btn btn--danger grow" onClick={() => setConfirming('cancel')}>
-                  Annuler la séance ({nextLabel})
-                </button>
-                <button type="button" className="btn btn--ghost" onClick={() => setConfirming('cancel-series')}>
-                  Supprimer la série
-                </button>
-              </div>
-            ) : (
-              <button type="button" className="btn btn--danger btn--block" onClick={() => setConfirming('cancel')}>
-                <Ban size={18} /> Annuler l'événement
+            <div className="footer-stack">
+              <button type="button" className="btn btn--primary btn--block" onClick={() => openEdit(e.id)}>
+                <Pencil size={17} /> Modifier le RDV
               </button>
-            )
+              {e.kind === 'regular' ? (
+                <div className="row">
+                  <button type="button" className="btn btn--danger grow" onClick={() => setConfirming('cancel')}>
+                    Annuler la séance ({nextLabel})
+                  </button>
+                  <button type="button" className="btn btn--ghost" onClick={() => setConfirming('cancel-series')}>
+                    Supprimer la série
+                  </button>
+                </div>
+              ) : (
+                <button type="button" className="btn btn--danger btn--block" onClick={() => setConfirming('cancel')}>
+                  <Ban size={18} /> Annuler l'événement
+                </button>
+              )}
+            </div>
           ) : joined ? (
             <div className="row">
               <span className="joined-chip grow">

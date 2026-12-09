@@ -114,7 +114,7 @@ export function MyEventsPanel() {
         )}
         {tab === 'mine' && list.length > 0 && (
           <p className="muted small pad">
-            Les RDV complets disparaissent de la carte mais restent visibles ici.
+            Touche un RDV pour le voir, le modifier ou l’annuler.
           </p>
         )}
       </div>

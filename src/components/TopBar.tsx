@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { Bell, List } from 'lucide-react';
+import { Bell, Eye, EyeOff, List } from 'lucide-react';
 import type { CategoryId, EventKind } from '../types';
 import { useStore } from '../store/store';
 import { useNow } from '../store/now';
@@ -85,6 +85,16 @@ export function TopBar() {
             {KINDS[k].plural}
           </button>
         ))}
+        <button
+          type="button"
+          className={`chip${filters.hideFull ? ' is-on' : ''}`}
+          onClick={() => setFilters({ hideFull: !filters.hideFull })}
+          aria-pressed={!!filters.hideFull}
+          title="Masquer les RDV complets"
+        >
+          {filters.hideFull ? <EyeOff size={14} /> : <Eye size={14} />}
+          {filters.hideFull ? 'Complets masqués' : 'Masquer les complets'}
+        </button>
         <span className="chip-sep" />
         {CATEGORY_ORDER.map((c) => (
           <button

@@ -9,25 +9,27 @@ export function eventIcon(opts: {
   emoji: string;
   remaining: number;
   selected: boolean;
-  leaving: boolean;
+  full: boolean;
+  justFilled: boolean;
   mine: boolean;
 }): L.DivIcon {
-  const key = `${opts.kind}|${opts.emoji}|${opts.remaining}|${opts.selected}|${opts.leaving}|${opts.mine}`;
+  const key = `${opts.kind}|${opts.emoji}|${opts.remaining}|${opts.selected}|${opts.full}|${opts.justFilled}|${opts.mine}`;
   const hit = cache.get(key);
   if (hit) return hit;
   const cls = [
     'pin',
     `pin--${opts.kind}`,
     opts.selected && 'is-selected',
-    opts.leaving && 'is-leaving',
+    opts.full && 'is-full',
+    opts.justFilled && 'is-just-filled',
     opts.mine && 'is-mine',
   ]
     .filter(Boolean)
     .join(' ');
-  const badge = opts.leaving ? '✓' : String(opts.remaining);
+  const badge = opts.full ? 'Complet' : String(opts.remaining);
   const html = `
     <div class="${cls}">
-      ${opts.kind === 'live' ? '<span class="pin__ripple"></span>' : ''}
+      ${opts.kind === 'live' && !opts.full ? '<span class="pin__ripple"></span>' : ''}
       <div class="pin__body">
         <div class="pin__shape"><span class="pin__emoji">${opts.emoji}</span></div>
         <span class="pin__badge">${badge}</span>

@@ -25,7 +25,8 @@ export function IntroModal() {
           ))}
         </ul>
         <p className="intro__note">
-          Un RDV complet disparaît de la carte. Un RDV vert est un live, ou un événement qui vient de commencer.
+          Un RDV complet s'affiche en gris « Complet » (tu peux masquer les complets). Un RDV vert est un live, ou un
+          événement qui vient de commencer.
           <br />
           <b>Démo :</b> des habitants simulés rejoignent tes RDV, lancent des lives et se désinscrivent. Le bouton « Démo »
           permet d'avancer dans le temps.

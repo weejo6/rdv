@@ -39,7 +39,8 @@ du Canada, et à Grenoble sinon.
 - **Recherche** : villes de démo, RDV, et n'importe quel lieu (ville, adresse, parc…). Choisir un lieu y emmène
   la carte ; s'il n'y a encore rien, des RDV de démo y sont générés sur les vrais lieux du coin.
 - Filtres par type et catégorie. Liste des RDV de la zone affichée, triée par distance ou horaire.
-- **Un événement complet disparaît de la carte** (avec une petite animation). Il reste visible dans « Mes RDV ».
+- **Un événement complet reste sur la carte**, en gris avec l'étiquette « Complet ». Le filtre « Masquer les complets » les cache.
+- L'organisateur peut **modifier** son RDV à tout moment (les inscrits sont prévenus).
 
 ### Trois types d'événements
 
@@ -81,7 +82,7 @@ Les données (dont les photos et vidéos) sont sauvegardées dans le navigateur 
 1. **Ouvrir la carte** : épingles bleues, violettes et vertes autour de toi ; les lives « pulsent ».
 2. **Cliquer un live vert** (ex. « Foot à 5 ») → « Je viens maintenant ! ». L'organisateur te répond.
 3. **Créer un live** « Partie de loup-garou », 10 personnes dont 8 déjà là → les habitants simulés le rejoignent
-   en quelques secondes, il devient complet et **disparaît de la carte**.
+   en quelques secondes, il devient complet et passe **en gris « Complet »** sur la carte.
 4. **Notifications 🔔** : la demande de confirmation J-1 du « Tournoi de Mölkky » attend ta réponse.
 5. **Démo → « H-1 »** sans avoir répondu : le tournoi est **annulé automatiquement**.
 6. **Démo → « +1 h »** : des événements passent au vert quand ils commencent.

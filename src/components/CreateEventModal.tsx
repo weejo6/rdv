@@ -18,27 +18,46 @@ const MAX_MEDIA = 8;
 export function CreateEventModal() {
   const close = useStore((s) => s.closeCreate);
   const createEvent = useStore((s) => s.createEvent);
+  const updateEvent = useStore((s) => s.updateEvent);
   const preset = useStore((s) => s.createPreset);
   const myPos = useStore((s) => s.myPos);
+  // Modification d'un RDV existant : le formulaire est prérempli.
+  const editing = useStore((s) => (s.editId ? s.events[s.editId] : undefined));
   const now = useNow((s) => s.now);
   const openedAt = useRef(now).current;
   const fileInput = useRef<HTMLInputElement>(null);
+  const joinedCount = editing?.participants.length ?? 0;
+  const editStart = editing?.startAt;
+  const pad2 = (n: number) => String(n).padStart(2, '0');
 
-  const [kind, setKind] = useState<EventKind>('event');
-  const [title, setTitle] = useState('');
-  const [category, setCategory] = useState<CategoryId>('jeux');
-  const [capacity, setCapacity] = useState(10);
-  const [present, setPresent] = useState(1);
+  const [kind, setKind] = useState<EventKind>(editing?.kind ?? 'event');
+  const [title, setTitle] = useState(editing?.title ?? '');
+  const [category, setCategory] = useState<CategoryId>(editing?.category ?? 'jeux');
+  const [capacity, setCapacity] = useState(editing?.capacity ?? 10);
+  const [present, setPresent] = useState(editing?.alreadyPresent ?? 1);
   const [place, setPlace] = useState<Place>(() =>
-    preset ? { ...preset, label: '' } : { lat: myPos.lat, lng: myPos.lng, label: myPos.label },
+    editing
+      ? { ...editing.place }
+      : preset
+        ? { ...preset, label: '' }
+        : { lat: myPos.lat, lng: myPos.lng, label: myPos.label },
   );
-  const [date, setDate] = useState(() => toDateInput(openedAt + DAY));
-  const [time, setTime] = useState('14:00');
-  const [weekdays, setWeekdays] = useState<number[]>(() => [new Date(openedAt + DAY).getDay()]);
-  const [duration, setDuration] = useState(120);
-  const [liveDuration, setLiveDuration] = useState(60);
-  const [description, setDescription] = useState('');
-  const [media, setMedia] = useState<MediaItem[]>([]);
+  const [date, setDate] = useState(() => toDateInput(editing?.kind === 'event' && editStart ? editStart : openedAt + DAY));
+  const [time, setTime] = useState(() => {
+    if (editing?.recurrence) return editing.recurrence.time;
+    if (editing?.kind === 'event' && editStart) {
+      const d = new Date(editStart);
+      return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+    }
+    return '14:00';
+  });
+  const [weekdays, setWeekdays] = useState<number[]>(
+    () => editing?.recurrence?.weekdays ?? [new Date(openedAt + DAY).getDay()],
+  );
+  const [duration, setDuration] = useState(editing && editing.kind !== 'live' ? editing.durationMin : 120);
+  const [liveDuration, setLiveDuration] = useState(editing?.kind === 'live' ? editing.durationMin : 60);
+  const [description, setDescription] = useState(editing?.description ?? '');
+  const [media, setMedia] = useState<MediaItem[]>(editing?.media ?? []);
   const [submitted, setSubmitted] = useState(false);
 
   useEffect(() => {
@@ -52,7 +71,8 @@ export function CreateEventModal() {
     title: title.trim().length < 3 ? 'Donne un nom à ton RDV (3 caractères minimum).' : null,
     place: !place.label.trim() ? 'Indique le nom du lieu.' : null,
     when:
-      kind === 'event' && !(startAt > now)
+      // En modification, on peut garder un horaire déjà commencé.
+      kind === 'event' && !(startAt > now) && !(editing?.kind === 'event' && startAt === editStart)
         ? 'Choisis une date et une heure dans le futur.'
         : kind === 'regular' && !weekdays.length
           ? 'Choisis au moins un jour.'
@@ -63,12 +83,16 @@ export function CreateEventModal() {
   const valid = !errors.title && !errors.place && !errors.when;
   const show = (msg: string | null) => (submitted ? msg : null);
   const color = KINDS[kind].color;
-  const missing = capacity - present;
+  const missing = capacity - present - joinedCount;
+  // Les inscrits gardent leur place : on ne peut pas descendre en dessous.
+  const minCapacity = Math.max(2, joinedCount + 1);
+  const maxPresent = Math.max(1, capacity - Math.max(1, joinedCount));
 
   const setCap = (n: number) => {
-    const c = Math.max(2, Math.min(100, n));
+    const c = Math.max(minCapacity, Math.min(100, n));
     setCapacity(c);
-    if (present > c - 1) setPresent(c - 1);
+    const maxP = Math.max(1, c - Math.max(1, joinedCount));
+    if (present > maxP) setPresent(maxP);
   };
 
   const onFiles = (files: FileList | null) => {
@@ -90,7 +114,7 @@ export function CreateEventModal() {
       );
       return;
     }
-    createEvent({
+    const draft = {
       kind,
       title,
       category,
@@ -102,7 +126,9 @@ export function CreateEventModal() {
       durationMin: kind === 'live' ? liveDuration : duration,
       description,
       media,
-    });
+    };
+    if (editing) updateEvent(editing.id, draft);
+    else createEvent(draft);
   };
 
   return (
@@ -115,8 +141,14 @@ export function CreateEventModal() {
       >
         <header className="modal__header">
           <div>
-            <h2>Créer un RDV</h2>
-            <p>Les gens autour de toi pourront le voir et le rejoindre.</p>
+            <h2>{editing ? 'Modifier le RDV' : 'Créer un RDV'}</h2>
+            <p>
+              {editing
+                ? joinedCount
+                  ? `Les ${joinedCount > 1 ? `${joinedCount} inscrits seront prévenus` : 'inscrit sera prévenu'} des changements.`
+                  : 'Personne n’est encore inscrit.'
+                : 'Les gens autour de toi pourront le voir et le rejoindre.'}
+            </p>
           </div>
           <button type="button" className="icon-btn" onClick={close} aria-label="Fermer">
             <X size={20} />
@@ -186,17 +218,24 @@ export function CreateEventModal() {
           <div className="field">
             <span className="field__label">Personnes</span>
             <div className="steppers">
-              <Stepper label="Nombre total" value={capacity} onChange={setCap} min={2} max={100} />
+              <Stepper label="Nombre total" value={capacity} onChange={setCap} min={minCapacity} max={100} />
               <Stepper
                 label="Déjà présentes (toi inclus)"
                 value={present}
-                onChange={(n) => setPresent(Math.max(1, Math.min(capacity - 1, n)))}
+                onChange={(n) => setPresent(Math.max(1, Math.min(maxPresent, n)))}
                 min={1}
-                max={capacity - 1}
+                max={maxPresent}
               />
             </div>
             <p className="hint">
-              → Il manque <b>{plural(missing, 'personne')}</b>. Dès que c'est complet, ton RDV disparaît de la carte.
+              {joinedCount > 0 && <>{plural(joinedCount, 'personne inscrite', 'personnes inscrites')} via l’app. </>}
+              {missing > 0 ? (
+                <>
+                  → Il manque <b>{plural(missing, 'personne')}</b>. Une fois complet, il s'affiche « Complet » sur la carte.
+                </>
+              ) : (
+                <>→ Le RDV sera <b>complet</b>.</>
+              )}
             </p>
           </div>
 
@@ -362,7 +401,7 @@ export function CreateEventModal() {
             Annuler
           </button>
           <button type="submit" className="btn btn--primary">
-            <Send size={16} /> Publier
+            <Send size={16} /> {editing ? 'Enregistrer' : 'Publier'}
           </button>
         </footer>
       </form>
