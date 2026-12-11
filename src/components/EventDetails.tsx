@@ -250,11 +250,18 @@ export function EventDetails({ id }: { id: string }) {
           {mine && e.kind !== 'live' && active && (
             <div className="auto-cancel">
               <ShieldCheck size={16} />
-              <span>
-                Annulation automatique : une confirmation te sera demandée 24 h puis 1 h avant
-                {e.kind === 'regular' ? ' chaque séance' : ''}. Statut :{' '}
-                <b>J-1 {stateLabel(occ?.j1)}</b> · <b>H-1 {stateLabel(occ?.h1)}</b>
-              </span>
+              {e.participants.some((p) => p !== 'me') ? (
+                <span>
+                  Des personnes sont inscrites : une confirmation te sera demandée 24 h puis 1 h avant
+                  {e.kind === 'regular' ? ' chaque séance' : ''}. Sans réponse, le RDV est annulé pour ne pas les faire
+                  venir pour rien. Statut : <b>J-1 {stateLabel(occ?.j1)}</b> · <b>H-1 {stateLabel(occ?.h1)}</b>
+                </span>
+              ) : (
+                <span>
+                  Personne n’est encore inscrit : aucune confirmation ne te sera demandée. Dès que quelqu’un s’inscrit, tu
+                  devras confirmer 24 h puis 1 h avant, sinon le RDV sera annulé.
+                </span>
+              )}
             </div>
           )}
 

@@ -272,7 +272,7 @@ export function CreateEventModal() {
                 </div>
                 {!Number.isNaN(startAt) && startAt > now && (
                   <p className="hint">
-                    {fmtDay(startAt, now)} · confirmation demandée 24 h puis 1 h avant (sinon annulation automatique).
+                    {fmtDay(startAt, now)} · si des personnes s’inscrivent, une confirmation te sera demandée 24 h puis 1 h avant.
                   </p>
                 )}
               </>

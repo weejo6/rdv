@@ -762,9 +762,12 @@ export const useStore = create<StoreState>()(
             let cancelReason: CancelReason | null = null;
 
             // Annulation automatique : demandes de confirmation à l'organisateur (toi).
+            // Les confirmations ne concernent que les RDV avec des inscrits (sinon personne à prévenir).
+            const hasPeople = e.participants.some((p) => p !== 'me');
             if (mine && e.kind !== 'live') {
               if (
                 occ.j1 === undefined &&
+                hasPeople &&
                 now >= t.start - DAY &&
                 now < t.start - HOUR &&
                 e.createdAt <= t.start - DAY
@@ -788,9 +791,10 @@ export const useStore = create<StoreState>()(
               if (occ.j1 === 'pending' && now >= t.start - HOUR) {
                 occ.j1 = 'expired';
                 occChanged = true;
-                cancelReason = 'no-response';
+                if (hasPeople) cancelReason = 'no-response';
               } else if (
                 occ.h1 === undefined &&
+                hasPeople &&
                 now >= t.start - HOUR &&
                 now < t.start &&
                 e.createdAt <= t.start - HOUR
@@ -814,7 +818,7 @@ export const useStore = create<StoreState>()(
               if (!cancelReason && occ.h1 === 'pending' && now >= t.start) {
                 occ.h1 = 'expired';
                 occChanged = true;
-                cancelReason = 'no-response';
+                if (hasPeople) cancelReason = 'no-response';
               }
             }
 
@@ -1142,7 +1146,7 @@ export const useStore = create<StoreState>()(
               body:
                 e.kind === 'live'
                   ? `Il est visible en vert jusqu'à ${fmtTime(t.end)}. Une fois complet, il s'affichera « Complet ».`
-                  : `Tu recevras une demande de confirmation 24 h puis 1 h avant (${fmtDay(t.start, now).toLowerCase()} à ${fmtTime(t.start)}). Sans réponse, il sera annulé automatiquement.`,
+                  : `Si des personnes s'inscrivent, tu devras confirmer 24 h puis 1 h avant (${fmtDay(t.start, now).toLowerCase()} à ${fmtTime(t.start)}). Sans réponse, il serait annulé pour ne pas les faire venir pour rien.`,
               eventId: e.id,
             },
           ]);

@@ -60,8 +60,9 @@ jours de la semaine pour un régulier, « maintenant » pour un live), durée, c
 Astuce : **clic droit (ou appui long) sur la carte** pour créer un RDV à cet endroit.
 
 ### Annulation
-- **Automatique** : l'organisateur reçoit une demande de confirmation **24 h avant** puis **1 h avant**.
-  Une réponse négative, ou une absence de réponse, annule l'événement (pour un régulier : la séance concernée).
+- **Automatique** : dès qu'au moins une personne est inscrite, l'organisateur reçoit une demande de confirmation
+  **24 h avant** puis **1 h avant**. Une réponse négative, ou une absence de réponse, annule l'événement (pour un
+  régulier : la séance concernée). Sans inscrit, rien n'est demandé ni annulé.
 - **Manuelle** : l'organisateur peut annuler à tout moment (un régulier : la prochaine séance ou toute la série).
 - **Désinscription** : un participant peut se désinscrire ; l'organisateur et tous les participants sont prévenus.
 
